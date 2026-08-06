@@ -1,0 +1,98 @@
+# SkillMatch
+
+Job & internship discovery + skill-fit platform. See the BRD for full product context.
+
+This repo currently implements:
+- **Phase P0 — Foundations**: repo scaffolding, the core data model, and the
+  auth skeleton (phone OTP + Google OAuth).
+- **Phase P1 — Profile & Supply**: deterministic resume parsing (no LLM call),
+  a domain-agnostic skill taxonomy with alias/fuzzy matching, guided profile
+  entry, and a live job-ingestion pipeline against the real Greenhouse public
+  job-board API (17 real companies seeded, ~3,000 real live jobs ingested and
+  verified idempotent on repeat fetch).
+
+Matching engine, payments, and full admin UI are later phases (P2+).
+
+## Stack
+- API: FastAPI (Python 3.11), SQLAlchemy 2.0 (async), Alembic, PostgreSQL + pgvector, Redis
+- Web: Next.js (App Router), TypeScript, Tailwind
+- Local dev: Docker Compose
+
+## Local setup
+
+```bash
+cp apps/api/.env.example apps/api/.env
+cp apps/web/.env.example apps/web/.env
+
+docker compose up -d postgres redis
+
+cd apps/api
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+alembic upgrade head
+python -m app.db.seed   # starter skill taxonomy + candidate Greenhouse sources
+uvicorn app.main:app --reload
+
+# in another terminal
+cd apps/web
+npm install
+npm run dev
+```
+
+Or run everything through Compose:
+
+```bash
+docker compose up --build
+```
+
+- API: http://localhost:8000 (docs at `/docs`)
+- Web: http://localhost:3000
+
+In development, OTPs are logged to the API console rather than sent via SMS
+(`OTP_DEV_LOG_ONLY=true` in `.env`) — no SMS provider is wired up yet.
+
+## Tests
+
+```bash
+cd apps/api
+pytest
+```
+
+## Auth flow implemented
+- `POST /api/v1/auth/otp/request` — request an OTP for a phone number (rate-limited)
+- `POST /api/v1/auth/otp/verify` — verify OTP, creates account on first use or logs in on repeat use
+- `POST /api/v1/auth/google` — Google ID token sign-in, creates or links by verified email
+- `POST /api/v1/auth/refresh` — rotates refresh token
+- `POST /api/v1/auth/logout` — revokes a refresh token
+- `GET /api/v1/auth/me` — current user (requires bearer access token)
+
+## Profile & jobs (P1)
+- `POST /api/v1/profile/resume` — upload PDF/DOCX (≤5MB), returns a draft with
+  a confidence flag per field for the user to review — nothing is persisted yet
+- `PUT /api/v1/profile` — persists a confirmed profile (also the guided
+  manual-entry save path); replaces the user's skill set and remaps free-text
+  skill names against the taxonomy
+- `GET /api/v1/profile`, `GET /api/v1/profile/strength`, `PUT /api/v1/profile/preferences`
+- `GET /api/v1/jobs` — keyword/location/job-type filtered list (no fit scoring
+  yet — that's the P2 matching engine)
+- `GET /api/v1/admin/*` — source health, job moderation queue, pending-skill
+  promotion; gated by `users.is_admin` (no dedicated admin frontend yet)
+
+Job ingestion pulls live from the real Greenhouse public job-board API
+(`app/services/ingestion/`) — a pluggable `Connector` interface so
+Lever/Ashby/etc. can be added later. Re-fetch idempotency is keyed off each
+connector's own `external_id` (not fuzzy text matching, which is reserved for
+genuine cross-source duplicate detection — see `ingestion/dedupe.py`).
+
+## Repo layout
+```
+apps/api/   FastAPI service (app/, alembic/, tests/)
+apps/web/   Next.js PWA (app/, lib/)
+```
+
+## Decisions log
+Open BRD decisions (D1–D7) were accepted at the BRD's own recommended defaults
+for this build (no Aadhaar/KYC in V1; liveness + face-embedding dedupe instead;
+single city/college cluster launch; B2B2C cohort module planned; PWA-first).
+Legal/DPDP sign-off is still a real prerequisite before any identity or
+biometric data collection ships to real users.
