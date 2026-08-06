@@ -19,7 +19,12 @@ from app.models.profile import Profile
 from app.models.refresh_token import RefreshToken
 from app.models.user import AuthProvider, User, UserStatus
 from app.schemas.auth import TokenPair
-from app.services.session_limits import check_limits, record_anomaly_check
+from app.services.session_limits import (
+    DeviceLimitError,
+    SessionLimitError,
+    check_limits,
+    record_anomaly_check,
+)
 
 
 class AuthError(Exception):
@@ -33,19 +38,50 @@ async def _write_audit_log(
     db.add(AuditLog(actor_id=actor_id, action=action, target_type="user", target_id=target_id))
 
 
-async def _issue_token_pair(
+async def _revoke_active_tokens_for_fingerprint(
+    db: AsyncSession, user_id: uuid.UUID, device_fingerprint: str
+) -> None:
+    """Bug fix: a relogin from a device that already holds an active session
+    must replace that session, not add a new row alongside it — otherwise
+    repeated logins from the same device silently exceed
+    max_concurrent_sessions (check_limits intentionally lets a known device
+    pass at the cap, on the assumption it replaces itself)."""
+    now = datetime.now(UTC)
+    existing_result = await db.execute(
+        select(RefreshToken).where(
+            RefreshToken.user_id == user_id,
+            RefreshToken.device_fingerprint == device_fingerprint,
+            RefreshToken.revoked.is_(False),
+            RefreshToken.expires_at > now,
+        )
+    )
+    for stored in existing_result.scalars().all():
+        stored.revoked = True
+
+
+async def _revoke_all_refresh_tokens(db: AsyncSession, user_id: uuid.UUID) -> None:
+    result = await db.execute(
+        select(RefreshToken).where(
+            RefreshToken.user_id == user_id, RefreshToken.revoked.is_(False)
+        )
+    )
+    for stored in result.scalars().all():
+        stored.revoked = True
+
+
+async def _create_token_pair(
     db: AsyncSession,
     settings: Settings,
     user: User,
     device_label: str | None,
     ip_address: str | None,
-    device_fingerprint: str | None = None,
+    device_fingerprint: str | None,
 ) -> TokenPair:
-    # US-2.4: refuse issuance beyond the session/device caps (raises before
-    # any token row is added) and file a session-anomaly abuse case when
-    # recent issues span multiple IPs — both live in session_limits.
-    await check_limits(db, user.id, device_fingerprint, settings)
-    await record_anomaly_check(db, user.id, ip_address, settings)
+    """Builds and inserts the new access/refresh token pair. No limit checks
+    here — callers are responsible for having already cleared the gate (via
+    check_limits, or by revoking everything as part of auto-reverify)."""
+    if device_fingerprint is not None:
+        await _revoke_active_tokens_for_fingerprint(db, user.id, device_fingerprint)
 
     access_token = create_access_token(str(user.id))
     refresh_token = generate_refresh_token()
@@ -62,6 +98,25 @@ async def _issue_token_pair(
         )
     )
     return TokenPair(access_token=access_token, refresh_token=refresh_token)
+
+
+async def _issue_token_pair(
+    db: AsyncSession,
+    settings: Settings,
+    user: User,
+    device_label: str | None,
+    ip_address: str | None,
+    device_fingerprint: str | None = None,
+) -> TokenPair:
+    # US-2.4: refuse issuance beyond the session/device caps (raises before
+    # any token row is added) and file a session-anomaly abuse case when
+    # recent issues span multiple IPs — both live in session_limits.
+    await check_limits(db, user.id, device_fingerprint, settings)
+    await record_anomaly_check(db, user.id, ip_address, settings)
+
+    return await _create_token_pair(
+        db, settings, user, device_label, ip_address, device_fingerprint
+    )
 
 
 async def get_or_create_user_by_phone(
@@ -104,9 +159,28 @@ async def signup_or_login_with_phone(
     await _write_audit_log(
         db, user.id, "user.signup" if created else "user.login_otp", str(user.id)
     )
-    tokens = await _issue_token_pair(
-        db, settings, user, device_label, ip_address, device_fingerprint
-    )
+    try:
+        tokens = await _issue_token_pair(
+            db, settings, user, device_label, ip_address, device_fingerprint
+        )
+    except (SessionLimitError, DeviceLimitError):
+        # US-2.4 AC2: exceeding the session/device caps forces
+        # re-verification via OTP — and the OTP this caller just verified to
+        # get here IS that re-verification event. Without this, a user who
+        # trips the cap gets a 409 with no access token, so they can never
+        # reach /auth/reverify (which requires one) — a permanent lockout on
+        # a new device. Auto-clear the gate instead: revoke every existing
+        # session and issue fresh tokens for this login.
+        #
+        # login_with_google and refresh_tokens deliberately do NOT get this
+        # treatment: a silent token rotation or a Google round-trip is not a
+        # fresh proof-of-identity the way a just-entered OTP is, so those
+        # paths keep the hard 409.
+        await _revoke_all_refresh_tokens(db, user.id)
+        await _write_audit_log(db, user.id, "user.session_limit_auto_reverify", str(user.id))
+        tokens = await _create_token_pair(
+            db, settings, user, device_label, ip_address, device_fingerprint
+        )
     await db.commit()
     return tokens, created
 

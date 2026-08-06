@@ -5,10 +5,12 @@ functions (referenced by import path when enqueued), so each wraps an
 fresh in the worker process, so a new event loop per job is correct and
 doesn't collide with the API process's own loop.
 
-Nightly recompute has no scheduler container in this build (P2 explicitly
-scoped that out — see the plan) — run it via:
+Nightly recompute is driven by app/scheduler.py (`python -m app.scheduler`,
+the `scheduler` service in docker-compose.yml), which enqueues
+recompute_all_matches onto the matching queue once every 24h via
+app.core.queue.enqueue_recompute_all_matches. For a one-off manual run
+outside that schedule:
     docker compose run worker python -m app.tasks.matching_tasks recompute_all
-wired into host/platform cron.
 """
 
 from __future__ import annotations

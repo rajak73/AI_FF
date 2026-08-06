@@ -118,6 +118,35 @@ async def test_list_abuse_cases_filters_and_orders(admin_client, db_session):
     assert resp.status_code == 422
 
 
+async def test_list_view_is_audit_logged(admin_client, db_session):
+    user = await _make_target_user(db_session)
+    await _make_case(db_session, user, type_=AbuseCaseType.duplicate_face)
+    await _make_case(db_session, user, type_=AbuseCaseType.session_anomaly)
+
+    resp = await admin_client.get(
+        "/api/v1/admin/abuse-cases?type_filter=duplicate_face&status_filter=open&limit=5&offset=0"
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["total"] == 1
+
+    result = await db_session.execute(
+        select(AuditLog).where(AuditLog.action == "admin.abuse_case_list_view")
+    )
+    logs = list(result.scalars().all())
+    assert len(logs) == 1
+    log = logs[0]
+    assert log.target_type == "abuse_case"
+    assert log.target_id is None
+    assert log.metadata_json["filters"] == {
+        "type_filter": "duplicate_face",
+        "status_filter": "open",
+        "limit": 5,
+        "offset": 0,
+    }
+    assert log.metadata_json["result_count"] == 1
+
+
 async def test_detail_view_is_audit_logged(admin_client, db_session):
     user = await _make_target_user(db_session)
     case = await _make_case(db_session, user, evidence={"ips": ["1.2.3.4", "5.6.7.8"]})

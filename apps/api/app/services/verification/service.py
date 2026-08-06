@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from redis.asyncio import Redis
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
@@ -22,6 +22,17 @@ from app.services.verification.provider import CHALLENGE_TTL_SECONDS, get_face_p
 logger = logging.getLogger("verification")
 
 MAX_LIVENESS_ATTEMPTS = 3
+
+# Fixed key for the Postgres advisory lock that serializes the face-dedupe
+# check-then-write section of complete_liveness across concurrent requests
+# (BUG FIX: without this, two different users completing with the same face
+# could both pass the duplicate check under READ COMMITTED before either
+# commits its embedding). Derived once from a stable string so every
+# process/deploy computes the same key; truncated to the signed 64-bit range
+# pg_advisory_xact_lock expects.
+_FACE_DEDUPE_LOCK_KEY = int.from_bytes(
+    hashlib.sha256(b"face_verification").digest()[:8], "big", signed=True
+)
 
 
 class VerificationError(Exception):
@@ -46,6 +57,13 @@ class DomainNotAllowedError(VerificationError):
 
 class InvalidCodeError(VerificationError):
     pass
+
+
+class ManualReviewPendingError(VerificationError):
+    """Raised when an identity has exhausted its verification attempts
+    (liveness failures and/or duplicate-face blocks combined) and is parked
+    for manual review — no further /liveness/start or /complete attempts
+    are allowed until an admin resolves the case."""
 
 
 @dataclass
@@ -92,6 +110,11 @@ def _ensure_can_attempt(identity: Identity) -> None:
         raise ConsentRequiredError
     if identity.verification_level == VerificationLevel.liveness_verified:
         raise AlreadyVerifiedError
+    # Terminal manual-review state: every code path that reaches
+    # MAX_LIVENESS_ATTEMPTS (liveness failures or duplicate-face blocks)
+    # parks the identity here instead of allowing endless retries.
+    if identity.liveness_attempts >= MAX_LIVENESS_ATTEMPTS:
+        raise ManualReviewPendingError
 
 
 async def start_liveness(
@@ -211,12 +234,54 @@ async def complete_liveness(
     best_filename, best_content = frames[0]
     embedding = provider.extract_embedding(best_content)
 
+    # Serialize the dedupe-check-then-write section across ALL concurrent
+    # completions: two different users completing with the SAME face could
+    # otherwise both pass the duplicate SELECT below (READ COMMITTED, no
+    # locking) before either commits its embedding, and both would end up
+    # liveness_verified. pg_advisory_xact_lock is transaction-scoped — it
+    # releases automatically on this transaction's commit/rollback, so there
+    # is no manual unlock and nothing to leak across pooled connections.
+    # Known tradeoff: this funnels every verification completion through one
+    # lock scope; acceptable at dev/QA scale and not worth partitioning
+    # per-embedding here.
+    await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _FACE_DEDUPE_LOCK_KEY})
+
     duplicate = await _find_duplicate_face(db, user_id, embedding, settings.face_match_threshold)
     if duplicate is not None:
         matched_identity_id, dist = duplicate
         # Keep the pending evidence so an admin "allow" can complete the
         # verification later without re-capturing (contract §10 admin allow).
         pending_selfie_ref = save_selfie_file(best_filename, best_content)
+        identity.liveness_attempts += 1
+        # Retention applies to every raw selfie we persist regardless of how
+        # this case is eventually resolved — otherwise a selfie saved here
+        # that an admin later BLOCKS (never "allows") would never land on
+        # identities.selfie_ref and purge_expired_selfies (which only scans
+        # identities) would never delete it, violating the 90-day retention
+        # rule (BRD US-2.1 AC4). If the case is later allowed instead, the
+        # admin allow-flow overwrites these with the same values.
+        identity.selfie_ref = pending_selfie_ref
+        identity.selfie_retention_expires_at = datetime.now(UTC) + timedelta(
+            days=settings.selfie_retention_days
+        )
+
+        if identity.liveness_attempts >= MAX_LIVENESS_ATTEMPTS:
+            # Mirror the liveness-failure terminal-state pattern (see the
+            # `not result.passed` branch above) instead of letting duplicate
+            # -face attempts retry indefinitely — each retry would otherwise
+            # save a new selfie to disk and open a new abuse case forever.
+            identity.liveness_status = LivenessStatus.pending
+            await db.commit()
+            return LivenessOutcome(
+                status="manual_review",
+                retries_left=0,
+                message=(
+                    "We couldn't verify your account after multiple attempts. Your "
+                    "verification has been sent for manual review — we'll get back to "
+                    "you soon."
+                ),
+            )
+
         db.add(
             AbuseCase(
                 user_id=user_id,
@@ -231,10 +296,11 @@ async def complete_liveness(
         )
         identity.liveness_status = LivenessStatus.passed
         await db.commit()
+        retries_left = MAX_LIVENESS_ATTEMPTS - identity.liveness_attempts
         # AC5: never a silent block — clear message with support contact.
         return LivenessOutcome(
             status="blocked",
-            retries_left=None,
+            retries_left=retries_left,
             message=(
                 "We couldn't verify your account: this face is already linked to another "
                 f"account. If you believe this is a mistake, contact "

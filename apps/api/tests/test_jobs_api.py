@@ -86,6 +86,16 @@ async def test_get_job_not_found(client):
     assert resp.status_code == 404
 
 
+async def test_get_job_not_live_returns_404(client, db_session):
+    """A deep link (US-6.3 AC2) to a since-expired/quarantined job should
+    404 rather than render stale job data.
+    """
+    job = await _seed_job(db_session, "Expired Role", status=JobStatus.expired)
+
+    resp = await client.get(f"/api/v1/jobs/{job.id}")
+    assert resp.status_code == 404
+
+
 async def test_list_jobs_fit_bucket_filter_requires_auth(client, db_session):
     """Without an authenticated caller, fit_bucket has nothing to filter
     against — it's silently ignored rather than erroring, since job search

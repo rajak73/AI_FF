@@ -1,17 +1,20 @@
+import asyncio
 import logging
 import re
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core.deps import get_db, get_redis, get_settings
 from app.core.security import create_access_token
 from app.main import app
 from app.models.abuse_case import AbuseCase, AbuseCaseType
-from app.models.identity import Identity
+from app.models.identity import Identity, VerificationLevel
 from app.models.institution_domain import InstitutionDomain
 from app.models.user import User
+from app.services.verification import service as verification_service
 from app.services.verification.provider import DevFaceProvider
 
 # ---------------------------------------------------------------------------
@@ -177,6 +180,163 @@ async def test_duplicate_face_blocks_second_account(client, db_session, settings
     # Second account stays unverified.
     resp = await client.get("/api/v1/verification/status", headers=_headers(second))
     assert resp.json()["verification_level"] == "unverified"
+
+
+async def test_duplicate_face_block_sets_selfie_retention(client, db_session, settings):
+    """BUG FIX regression: a blocked (duplicate-face) attempt must set
+    identities.selfie_ref + selfie_retention_expires_at, exactly like the
+    success path — otherwise, if an admin later BLOCKS (rather than allows)
+    the case, the raw selfie saved to disk is never picked up by
+    purge_expired_selfies (which only scans identities) and sits there
+    forever, violating the 90-day retention rule (BRD US-2.1 AC4)."""
+    first = await _make_user(db_session, "+919810000010")
+    second = await _make_user(db_session, "+919810000011")
+
+    assert (await _run_liveness(client, _headers(first), "FACE:retention"))["status"] == "verified"
+    body = await _run_liveness(client, _headers(second), "FACE:retention")
+    assert body["status"] == "blocked"
+
+    second_identity = (
+        await db_session.execute(select(Identity).where(Identity.user_id == second.id))
+    ).scalar_one()
+    assert second_identity.selfie_ref is not None
+    assert second_identity.selfie_ref.startswith("selfies/")
+    assert second_identity.selfie_retention_expires_at is not None
+
+    case = (
+        await db_session.execute(
+            select(AbuseCase).where(
+                AbuseCase.user_id == second.id, AbuseCase.type == AbuseCaseType.duplicate_face
+            )
+        )
+    ).scalar_one()
+    # Same ref backing the case evidence and the identity row.
+    assert second_identity.selfie_ref == case.evidence["pending_selfie_ref"]
+
+
+async def test_repeated_duplicate_face_blocks_transition_to_manual_review(client, db_session):
+    """BUG FIX regression: repeated duplicate-face attempts must not retry
+    (and create a new AbuseCase / save a new selfie) forever — once
+    liveness_attempts hits MAX_LIVENESS_ATTEMPTS the identity is parked in
+    the same manual_review terminal state used for repeated liveness
+    failures, and further attempts are refused outright."""
+    first = await _make_user(db_session, "+919810000012")
+    second = await _make_user(db_session, "+919810000013")
+    headers = _headers(second)
+
+    assert (await _run_liveness(client, _headers(first), "FACE:bounded"))["status"] == "verified"
+
+    body = await _run_liveness(client, headers, "FACE:bounded")
+    assert body["status"] == "blocked"
+    assert body["retries_left"] == 2
+
+    body = await _run_liveness(client, headers, "FACE:bounded")
+    assert body["status"] == "blocked"
+    assert body["retries_left"] == 1
+
+    body = await _run_liveness(client, headers, "FACE:bounded")
+    assert body["status"] == "manual_review"
+    assert body["retries_left"] == 0
+
+    identity = (
+        await db_session.execute(select(Identity).where(Identity.user_id == second.id))
+    ).scalar_one()
+    assert identity.liveness_attempts == 3
+    assert identity.verification_level == VerificationLevel.unverified
+
+    # Bounded, not unlimited: only two cases (one per blocked attempt before
+    # the retry limit was reached) — the attempt that trips the limit parks
+    # the identity for manual review instead of opening yet another case.
+    cases = (
+        await db_session.execute(
+            select(AbuseCase).where(
+                AbuseCase.user_id == second.id, AbuseCase.type == AbuseCaseType.duplicate_face
+            )
+        )
+    ).scalars().all()
+    assert len(cases) == 2
+
+    # Further attempts are refused outright — no more selfies, no more cases.
+    resp = await client.post("/api/v1/verification/liveness/start", headers=headers)
+    assert resp.status_code == 400
+
+    cases_after = (
+        await db_session.execute(
+            select(AbuseCase).where(
+                AbuseCase.user_id == second.id, AbuseCase.type == AbuseCaseType.duplicate_face
+            )
+        )
+    ).scalars().all()
+    assert len(cases_after) == 2
+
+
+async def test_concurrent_same_face_only_one_account_verifies(db_engine, redis_client, settings):
+    """BUG FIX regression (TOCTOU race): two accounts completing liveness
+    with the SAME face concurrently must not both pass the duplicate-face
+    check. Uses two independent AsyncSession/connections (mirroring two
+    concurrent requests) so the pg_advisory_xact_lock added to
+    complete_liveness actually has two Postgres backends to serialize."""
+    session_factory = async_sessionmaker(db_engine, expire_on_commit=False)
+
+    async with session_factory() as setup_session:
+        first = User(phone_number="+919810000020", phone_verified=True)
+        second = User(phone_number="+919810000021", phone_verified=True)
+        setup_session.add_all([first, second])
+        await setup_session.commit()
+        first_id, second_id = first.id, second.id
+
+    def _direct_frames(marker: str, count: int = 3) -> list[tuple[str, bytes]]:
+        content = f"fakejpegbytes {marker} trailer".encode()
+        return [(f"frame{i}.jpg", content) for i in range(count)]
+
+    session1 = session_factory()
+    session2 = session_factory()
+    try:
+        await verification_service.record_consent(session1, first_id)
+        await verification_service.record_consent(session2, second_id)
+
+        challenge1 = await verification_service.start_liveness(
+            session1, redis_client, settings, first_id
+        )
+        challenge2 = await verification_service.start_liveness(
+            session2, redis_client, settings, second_id
+        )
+
+        outcome1, outcome2 = await asyncio.gather(
+            verification_service.complete_liveness(
+                session1,
+                redis_client,
+                settings,
+                first_id,
+                challenge1["challenge_id"],
+                _direct_frames("FACE:concurrent"),
+            ),
+            verification_service.complete_liveness(
+                session2,
+                redis_client,
+                settings,
+                second_id,
+                challenge2["challenge_id"],
+                _direct_frames("FACE:concurrent"),
+            ),
+        )
+    finally:
+        await session1.close()
+        await session2.close()
+
+    # Exactly one of the two concurrent completions must win the race.
+    assert {outcome1.status, outcome2.status} == {"verified", "blocked"}
+
+    async with session_factory() as check_session:
+        result = await check_session.execute(
+            select(Identity).where(Identity.user_id.in_([first_id, second_id]))
+        )
+        identities = result.scalars().all()
+
+    verified_count = sum(
+        1 for i in identities if i.verification_level == VerificationLevel.liveness_verified
+    )
+    assert verified_count == 1
 
 
 async def test_different_faces_both_verify(client, db_session):

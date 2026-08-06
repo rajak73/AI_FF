@@ -39,7 +39,7 @@ npm install
 npm run dev
 ```
 
-Or run everything through Compose:
+Or run everything through Compose (API, worker, scheduler, web, postgres, redis):
 
 ```bash
 docker compose up --build
@@ -47,6 +47,18 @@ docker compose up --build
 
 - API: http://localhost:8000 (docs at `/docs`)
 - Web: http://localhost:3000
+
+The `worker` service processes on-demand jobs (e.g. recompute a single
+user's matches right after a profile edit). The `scheduler` service
+(`docker compose up -d scheduler`, `app/scheduler.py`) is what actually
+drives the periodic jobs on a loop — nightly match recompute, daily/weekly
+digest emails, deadline reminders, and the 90-day selfie-retention purge
+(BRD US-2.1 AC4) — by enqueueing them onto the same queues the worker
+consumes. Without the `scheduler` service running, none of those periodic
+jobs fire on their own. For a one-off manual run of any of them outside
+the schedule, see the `docker compose run worker python -m app.tasks...`
+commands documented in `app/tasks/matching_tasks.py` and
+`app/tasks/alert_tasks.py`.
 
 In development, OTPs are logged to the API console rather than sent via SMS
 (`OTP_DEV_LOG_ONLY=true` in `.env`) — no SMS provider is wired up yet.

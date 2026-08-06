@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { SavedJobEntry, listSavedJobs, unsaveJob } from "@/lib/api-client";
 
 export default function SavedJobsPage() {
@@ -49,6 +50,9 @@ export default function SavedJobsPage() {
               {item.job.location.join(", ") || "Location not specified"} · {item.job.remote_type}
             </p>
             <div className="mt-2 flex gap-3 text-sm">
+              <Link href={`/jobs/${item.job.id}`} className="text-gray-900 underline">
+                View details
+              </Link>
               {item.job.apply_url && (
                 <a
                   href={item.job.apply_url}

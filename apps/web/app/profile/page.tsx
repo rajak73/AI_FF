@@ -5,16 +5,19 @@ import Link from "next/link";
 import {
   AlertChannels,
   AlertFrequency,
+  ApiError,
   EducationEntry,
   ProfileStrength,
   ResumeDraft,
   SkillEntry,
   VerificationStatus,
+  confirmInstitutionVerification,
   getAlertPreferences,
   getProfile,
   getProfileStrength,
   getVerificationStatus,
   putAlertPreferences,
+  requestInstitutionVerification,
   saveProfile,
   savePreferences,
   uploadResume,
@@ -68,6 +71,13 @@ export default function ProfilePage() {
   const [relocateOk, setRelocateOk] = useState(false);
 
   const [verification, setVerification] = useState<VerificationStatus | null>(null);
+
+  const [institutionStep, setInstitutionStep] = useState<"email" | "code">("email");
+  const [institutionEmail, setInstitutionEmail] = useState("");
+  const [institutionCode, setInstitutionCode] = useState("");
+  const [sendingInstitutionCode, setSendingInstitutionCode] = useState(false);
+  const [verifyingInstitutionCode, setVerifyingInstitutionCode] = useState(false);
+  const [institutionError, setInstitutionError] = useState<string | null>(null);
 
   const [alertFrequency, setAlertFrequency] = useState<AlertFrequency>("daily");
   const [alertChannels, setAlertChannels] = useState<AlertChannels>({
@@ -201,6 +211,40 @@ export default function ProfilePage() {
     }
   }
 
+  async function handleRequestInstitutionCode() {
+    setSendingInstitutionCode(true);
+    setInstitutionError(null);
+    try {
+      await requestInstitutionVerification(institutionEmail);
+      setInstitutionStep("code");
+    } catch (err) {
+      if (err instanceof ApiError && err.detail === "domain_not_allowed") {
+        setInstitutionError("This email domain isn't on our student list yet.");
+      } else {
+        setInstitutionError(err instanceof Error ? err.message : "Failed to send verification code.");
+      }
+    } finally {
+      setSendingInstitutionCode(false);
+    }
+  }
+
+  async function handleConfirmInstitutionCode() {
+    setVerifyingInstitutionCode(true);
+    setInstitutionError(null);
+    try {
+      const result = await confirmInstitutionVerification(institutionEmail, institutionCode);
+      setVerification((prev) =>
+        prev ? { ...prev, institution_verified: result.institution_verified } : prev
+      );
+    } catch (err) {
+      setInstitutionError(
+        err instanceof Error ? err.message : "Invalid or expired code. Please try again."
+      );
+    } finally {
+      setVerifyingInstitutionCode(false);
+    }
+  }
+
   async function handleSaveAlertPreferences() {
     setSavingAlerts(true);
     setError(null);
@@ -242,6 +286,62 @@ export default function ProfilePage() {
           </span>
         )}
       </div>
+
+      {verification && (
+        <section className="flex flex-col gap-3 rounded-md border border-gray-200 p-4">
+          <h2 className="text-lg font-medium">Student verification</h2>
+          {verification.institution_verified ? (
+            <span className="self-start rounded bg-green-100 px-2 py-0.5 text-xs text-green-700">
+              Student verified
+            </span>
+          ) : institutionStep === "email" ? (
+            <>
+              <p className="text-sm text-gray-600">
+                Verify your college email to unlock student-only perks.
+              </p>
+              <input
+                className="rounded-md border border-gray-300 px-3 py-2"
+                placeholder="you@college.edu"
+                type="email"
+                value={institutionEmail}
+                onChange={(e) => setInstitutionEmail(e.target.value)}
+              />
+              {institutionError && <p className="text-sm text-red-600">{institutionError}</p>}
+              <button
+                type="button"
+                disabled={sendingInstitutionCode || !institutionEmail.trim()}
+                onClick={handleRequestInstitutionCode}
+                className="self-start rounded-md bg-gray-900 px-5 py-2 text-white disabled:opacity-50"
+              >
+                {sendingInstitutionCode ? "Sending..." : "Send code"}
+              </button>
+            </>
+          ) : (
+            <>
+              <p className="text-sm text-gray-600">
+                Enter the 6-digit code we sent to {institutionEmail}.
+              </p>
+              <input
+                className="rounded-md border border-gray-300 px-3 py-2"
+                placeholder="6-digit code"
+                inputMode="numeric"
+                maxLength={6}
+                value={institutionCode}
+                onChange={(e) => setInstitutionCode(e.target.value)}
+              />
+              {institutionError && <p className="text-sm text-red-600">{institutionError}</p>}
+              <button
+                type="button"
+                disabled={verifyingInstitutionCode || institutionCode.trim().length !== 6}
+                onClick={handleConfirmInstitutionCode}
+                className="self-start rounded-md bg-gray-900 px-5 py-2 text-white disabled:opacity-50"
+              >
+                {verifyingInstitutionCode ? "Verifying..." : "Verify"}
+              </button>
+            </>
+          )}
+        </section>
+      )}
 
       {error && <p className="text-sm text-red-600">{error}</p>}
 

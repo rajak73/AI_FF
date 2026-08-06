@@ -44,3 +44,27 @@ def enqueue_send_instant_alerts(user_id: str, job_ids: list[str]) -> None:
     from app.tasks.alert_tasks import send_instant_alerts
 
     get_alerts_queue().enqueue(send_instant_alerts, user_id, job_ids)
+
+
+def enqueue_send_daily_digest() -> None:
+    from app.tasks.alert_tasks import send_daily_digest
+
+    get_alerts_queue().enqueue(send_daily_digest)
+
+
+def enqueue_send_weekly_digest() -> None:
+    from app.tasks.alert_tasks import send_weekly_digest
+
+    get_alerts_queue().enqueue(send_weekly_digest)
+
+
+def enqueue_send_deadline_reminders() -> None:
+    from app.tasks.alert_tasks import send_deadline_reminders
+
+    get_alerts_queue().enqueue(send_deadline_reminders)
+
+
+def enqueue_purge_expired_selfies() -> None:
+    from app.tasks.alert_tasks import purge_expired_selfies
+
+    get_alerts_queue().enqueue(purge_expired_selfies)

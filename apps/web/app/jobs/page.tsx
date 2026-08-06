@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import {
   FeedItem,
   Job,
@@ -10,6 +11,7 @@ import {
   saveJob,
   unsaveJob,
 } from "@/lib/api-client";
+import { BucketBadge, ExplanationPanel } from "@/components/JobMatch";
 
 const JOB_TYPES = [
   { value: "", label: "All types" },
@@ -26,55 +28,6 @@ const BUCKET_OPTIONS: { value: MatchBucket | ""; label: string }[] = [
   { value: "stretch", label: "Stretch" },
   { value: "weak", label: "Weak fit" },
 ];
-
-const BUCKET_STYLES: Record<MatchBucket, string> = {
-  strong: "bg-green-100 text-green-700",
-  good: "bg-blue-100 text-blue-700",
-  stretch: "bg-amber-100 text-amber-700",
-  weak: "bg-gray-100 text-gray-600",
-};
-
-function BucketBadge({ bucket, score }: { bucket: MatchBucket; score: number }) {
-  return (
-    <span className={`rounded px-2 py-0.5 text-xs font-medium ${BUCKET_STYLES[bucket]}`}>
-      {Math.round(score)}% · {bucket}
-    </span>
-  );
-}
-
-function ExplanationPanel({ item }: { item: FeedItem }) {
-  const skills = item.match?.breakdown_json.skills;
-  const eligibility = item.match?.breakdown_json.eligibility;
-  return (
-    <div className="mt-3 rounded-md bg-gray-50 p-3 text-sm">
-      {item.match?.breakdown_json.eligibility_gap && (
-        <p className="mb-2 text-amber-700">
-          This role has a hard requirement your profile doesn&apos;t currently meet — you can
-          still apply, we just want you to know going in.
-        </p>
-      )}
-      {skills && (
-        <>
-          {skills.matched_skills.length > 0 && (
-            <p className="mb-1">
-              <span className="font-medium">Skills you have: </span>
-              {skills.matched_skills.join(", ")}
-            </p>
-          )}
-          {skills.missing_skills.length > 0 && (
-            <p>
-              <span className="font-medium">Skills to build: </span>
-              {skills.missing_skills.slice(0, 5).join(", ")}
-            </p>
-          )}
-        </>
-      )}
-      {eligibility && eligibility.failed_hard.length > 0 && (
-        <p className="mt-1 text-amber-700">Not yet met: {eligibility.failed_hard.join(", ")}</p>
-      )}
-    </div>
-  );
-}
 
 export default function JobsPage() {
   const [isAuthed, setIsAuthed] = useState(false);
@@ -226,6 +179,9 @@ export default function JobsPage() {
                   {item.match && <BucketBadge bucket={item.match.bucket} score={item.match.score} />}
                 </div>
                 <div className="mt-2 flex gap-3 text-sm">
+                  <Link href={`/jobs/${item.job.id}`} className="text-gray-900 underline">
+                    View details
+                  </Link>
                   {item.job.apply_url && (
                     <a
                       href={item.job.apply_url}
@@ -251,7 +207,7 @@ export default function JobsPage() {
                     {item.is_saved ? "Saved" : "Save"}
                   </button>
                 </div>
-                {expandedJobId === item.job.id && <ExplanationPanel item={item} />}
+                {expandedJobId === item.job.id && <ExplanationPanel match={item.match} />}
               </div>
             ))
           : jobs.map((job) => (
@@ -263,16 +219,21 @@ export default function JobsPage() {
                 <p className="text-sm text-gray-600">
                   {job.location.join(", ") || "Location not specified"} · {job.remote_type}
                 </p>
-                {job.apply_url && (
-                  <a
-                    href={job.apply_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="mt-2 inline-block text-sm text-gray-900 underline"
-                  >
-                    View & apply
-                  </a>
-                )}
+                <div className="mt-2 flex gap-3 text-sm">
+                  <Link href={`/jobs/${job.id}`} className="text-gray-900 underline">
+                    View details
+                  </Link>
+                  {job.apply_url && (
+                    <a
+                      href={job.apply_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-gray-900 underline"
+                    >
+                      View & apply
+                    </a>
+                  )}
+                </div>
               </div>
             ))}
         {!loading && (isAuthed ? feedItems.length === 0 : jobs.length === 0) && (

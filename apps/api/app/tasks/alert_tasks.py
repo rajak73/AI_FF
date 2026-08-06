@@ -5,8 +5,12 @@ wraps `asyncio.run()` around the actual async DB work — this module is
 imported fresh in the worker process, so a new event loop per job is
 correct and doesn't collide with the API process's own loop.
 
-The digest/reminder/purge jobs have no scheduler container in this build —
-run them via host/platform cron:
+The digest/reminder/purge jobs are driven by app/scheduler.py (`python -m
+app.scheduler`, the `scheduler` service in docker-compose.yml), which
+enqueues each of them onto the alerts queue on its own interval (daily,
+weekly, daily, daily respectively — see app/scheduler.py for exact timing,
+including which jobs run immediately on startup). For a one-off manual run
+outside that schedule:
     docker compose run worker python -m app.tasks.alert_tasks daily
     docker compose run worker python -m app.tasks.alert_tasks weekly
     docker compose run worker python -m app.tasks.alert_tasks reminders

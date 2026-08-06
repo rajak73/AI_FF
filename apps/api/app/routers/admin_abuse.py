@@ -35,11 +35,33 @@ async def list_abuse_cases(
     status_filter: AbuseCaseStatus | None = None,
     limit: int = Query(default=20, le=100),
     offset: int = Query(default=0, ge=0),
+    admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> AbuseCaseListOut:
+    """List views are audit-logged too (DPDP §12.2): results may include
+    evidence.pending_embedding, a raw face vector, so every call to this
+    endpoint leaves a single trail row (not one per case returned).
+    """
     items, total = await abuse_service.list_abuse_cases(
         db, type_filter=type_filter, status_filter=status_filter, limit=limit, offset=offset
     )
+    abuse_service.write_audit_log(
+        db,
+        admin.id,
+        "admin.abuse_case_list_view",
+        target_type="abuse_case",
+        target_id=None,
+        metadata_json={
+            "filters": {
+                "type_filter": type_filter.value if type_filter is not None else None,
+                "status_filter": status_filter.value if status_filter is not None else None,
+                "limit": limit,
+                "offset": offset,
+            },
+            "result_count": len(items),
+        },
+    )
+    await db.commit()
     return AbuseCaseListOut(
         items=[AbuseCaseOut.model_validate(case) for case in items], total=total
     )

@@ -64,6 +64,23 @@ services:
       - ./apps/api:/app
     command: python -m app.worker
 
+  scheduler:
+    build:
+      context: ./apps/api
+    env_file:
+      - ./apps/api/.env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://skillmatch:skillmatch@postgres:5432/skillmatch
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./apps/api:/app
+    command: python -m app.scheduler
+
   web:
     build:
       context: ./apps/web

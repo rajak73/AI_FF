@@ -228,6 +228,13 @@ export function listJobs(params: {
   return authedRequest<JobList>(`/jobs${qs ? `?${qs}` : ""}`);
 }
 
+// Single-job detail (US-6.3 AC2 deep-link target) — public endpoint, but
+// routed through authedRequest like listJobs so a logged-in visit still
+// carries the usual headers.
+export function getJob(jobId: string): Promise<Job> {
+  return authedRequest<Job>(`/jobs/${jobId}`);
+}
+
 // --- Matching / Feed ---
 
 export type MatchBucket = "strong" | "good" | "stretch" | "weak";

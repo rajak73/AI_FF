@@ -63,8 +63,12 @@ async def list_jobs(
 
 @router.get("/{job_id}", response_model=JobOut)
 async def get_job(job_id: uuid.UUID, db: AsyncSession = Depends(get_db)) -> JobOut:
+    """Single-job detail (US-6.3 AC2 deep-link target): 404 for an unknown
+    job id AND for a job that is no longer live, mirroring the live-only
+    filter already applied by `list_jobs`.
+    """
     result = await db.execute(select(Job).where(Job.id == job_id))
     job = result.scalar_one_or_none()
-    if job is None:
+    if job is None or job.status != JobStatus.live:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Job not found.")
     return JobOut.model_validate(job)

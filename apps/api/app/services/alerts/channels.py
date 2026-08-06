@@ -26,20 +26,27 @@ logger = logging.getLogger("alerts")
 
 # One template per notification kind — payload keys fill the placeholders.
 # Missing keys render as "?" rather than raising (payload shape is JSONB,
-# not schema-enforced).
+# not schema-enforced). `frontend_url` is injected by `render_message` (not
+# part of the payload) so every template can build a deep link back into the
+# app — US-6.3 AC2: every alert is one tap from the job detail page. The
+# single-job kinds (strong_match, deadline_*) link straight to that job;
+# digest covers many jobs in one message, so it links to the feed instead of
+# an unwieldy list of per-job links.
 TEMPLATES: dict[NotificationKind, str] = {
     NotificationKind.strong_match: (
-        "New strong match: {job_title}. Open your feed to see why it fits."
+        "New strong match: {job_title}. View it here: {frontend_url}/jobs/{job_id}"
     ),
     NotificationKind.digest: (
         "Your SkillMatch digest: {strong_count} strong and {good_count} good "
-        "new matches since your last digest."
+        "new matches since your last digest. See them all: {frontend_url}/jobs"
     ),
     NotificationKind.deadline_t3: (
-        "Reminder: applications for {job_title} close in 3 days ({deadline})."
+        "Reminder: applications for {job_title} close in 3 days ({deadline}). "
+        "Apply here: {frontend_url}/jobs/{job_id}"
     ),
     NotificationKind.deadline_t1: (
-        "Last chance: applications for {job_title} close tomorrow ({deadline})."
+        "Last chance: applications for {job_title} close tomorrow ({deadline}). "
+        "Apply here: {frontend_url}/jobs/{job_id}"
     ),
 }
 
@@ -51,7 +58,9 @@ class _SafeDict(dict):
 
 def render_message(notification: Notification) -> str:
     template = TEMPLATES[NotificationKind(notification.kind)]
-    return template.format_map(_SafeDict(notification.payload or {}))
+    context = _SafeDict(notification.payload or {})
+    context["frontend_url"] = get_settings().frontend_url
+    return template.format_map(context)
 
 
 class NotificationChannel(Protocol):

@@ -44,6 +44,16 @@ class Settings(BaseSettings):
     alerts_dev_log_only: bool = True
     support_contact_email: str = "support@skillmatch.example"
 
+    # Base URL of the frontend app — used to build deep links (e.g. job
+    # detail pages) in notification templates (US-6.3 AC2).
+    frontend_url: str = "http://localhost:3000"
+
+    # Scheduler (app/scheduler.py) — how often the loop wakes up to check
+    # whether any periodic job is due. Individual job intervals (daily,
+    # weekly) are hardcoded in the scheduler itself; this is just the poll
+    # granularity.
+    scheduler_tick_seconds: int = 3600
+
 
 @lru_cache
 def get_settings() -> Settings:
