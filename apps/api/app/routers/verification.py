@@ -119,10 +119,11 @@ async def confirm_institution_verification(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
+    settings: Settings = Depends(get_settings),
 ) -> InstitutionConfirmOut:
     try:
         identity = await verification_service.confirm_institution_email(
-            db, redis, user.id, payload.email, payload.code
+            db, redis, user.id, payload.email, payload.code, settings
         )
     except verification_service.InvalidCodeError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid_code") from exc

@@ -1,7 +1,9 @@
+import asyncio
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core.security import decode_access_token, generate_refresh_token, hash_token
 from app.models.audit_log import AuditLog
@@ -63,6 +65,33 @@ async def test_refresh_rotates_token_and_invalidates_old_one(db_session, setting
 
     with pytest.raises(auth_service.AuthError):
         await auth_service.refresh_tokens(db_session, settings, tokens.refresh_token, "agent", "1.2.3.4")
+
+
+async def test_concurrent_refresh_with_same_token_succeeds_only_once(
+    db_engine, db_session, settings
+):
+    """Two refreshes racing with the same token must not both rotate it: the
+    row is locked (SELECT ... FOR UPDATE), so the second sees it revoked."""
+    tokens, _created = await auth_service.signup_or_login_with_phone(
+        db_session, settings, PHONE, None, "agent", "1.2.3.4"
+    )
+
+    factory = async_sessionmaker(db_engine, expire_on_commit=False)
+
+    async def refresh_in_own_session():
+        async with factory() as session:
+            return await auth_service.refresh_tokens(
+                session, settings, tokens.refresh_token, "agent", "1.2.3.4"
+            )
+
+    results = await asyncio.gather(
+        refresh_in_own_session(), refresh_in_own_session(), return_exceptions=True
+    )
+
+    successes = [r for r in results if not isinstance(r, BaseException)]
+    failures = [r for r in results if isinstance(r, auth_service.AuthError)]
+    assert len(successes) == 1, results
+    assert len(failures) == 1, results
 
 
 async def test_logout_revokes_refresh_token(db_session, settings):
