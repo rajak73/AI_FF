@@ -14,11 +14,34 @@ from app.models.user import User, UserStatus
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
+def resolve_client_ip(
+    peer_ip: str | None, forwarded_for: str | None, trusted_proxy_hops: int
+) -> str:
+    """Pick the client address used for rate limits and session anomaly checks.
+
+    X-Forwarded-For is a list that every proxy appends to, so only the last
+    `trusted_proxy_hops` entries were written by infrastructure we control;
+    anything to the left of that is whatever the client sent. With 0 trusted
+    hops the header is ignored entirely and the socket peer address is used.
+    """
+    peer = peer_ip or "unknown"
+    if trusted_proxy_hops <= 0 or not forwarded_for:
+        return peer
+    hops = [part.strip() for part in forwarded_for.split(",") if part.strip()]
+    if not hops:
+        return peer
+    if len(hops) >= trusted_proxy_hops:
+        return hops[-trusted_proxy_hops]
+    return hops[0]
+
+
 def client_ip(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"
+    settings = get_settings()
+    return resolve_client_ip(
+        request.client.host if request.client else None,
+        request.headers.get("x-forwarded-for"),
+        settings.trusted_proxy_hops,
+    )
 
 
 async def get_current_user(
