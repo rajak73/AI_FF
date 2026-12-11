@@ -31,6 +31,10 @@ services:
   api:
     build:
       context: ./apps/api
+    # Dev only: the source tree (and uploads/) is bind-mounted from the host,
+    # whose file owner won't match the image's non-root user. The image itself
+    # runs as an unprivileged user when deployed.
+    user: root
     env_file:
       - ./apps/api/.env
     environment:
@@ -50,6 +54,10 @@ services:
   worker:
     build:
       context: ./apps/api
+    # Dev only: the source tree (and uploads/) is bind-mounted from the host,
+    # whose file owner won't match the image's non-root user. The image itself
+    # runs as an unprivileged user when deployed.
+    user: root
     env_file:
       - ./apps/api/.env
     environment:
@@ -67,6 +75,10 @@ services:
   scheduler:
     build:
       context: ./apps/api
+    # Dev only: the source tree (and uploads/) is bind-mounted from the host,
+    # whose file owner won't match the image's non-root user. The image itself
+    # runs as an unprivileged user when deployed.
+    user: root
     env_file:
       - ./apps/api/.env
     environment:
