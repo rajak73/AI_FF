@@ -23,8 +23,9 @@ def test_production_accepts_strong_secret():
     assert settings.log_dev_codes is False
 
 
-def test_development_keeps_working_with_defaults():
-    settings = Settings(env="development")
+def test_development_keeps_working_with_defaults(monkeypatch):
+    monkeypatch.delenv("JWT_SECRET", raising=False)
+    settings = Settings(env="development", _env_file=None)
     assert settings.jwt_secret == DEFAULT_JWT_SECRET
     assert settings.log_dev_codes is True
 
