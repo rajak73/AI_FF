@@ -11,12 +11,13 @@ from redis.asyncio import Redis
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import Settings
+from app.core.config import Settings, get_settings
 from app.core.security import generate_otp
 from app.core.storage import save_selfie_file
 from app.models.abuse_case import AbuseCase, AbuseCaseType
 from app.models.identity import Identity, LivenessStatus, VerificationLevel
 from app.models.institution_domain import InstitutionDomain
+from app.services.otp_service import check_code_with_attempt_limit
 from app.services.verification.provider import CHALLENGE_TTL_SECONDS, get_face_provider
 
 logger = logging.getLogger("verification")
@@ -79,6 +80,10 @@ def _challenge_key(challenge_id: str) -> str:
 
 def _institution_code_key(user_id: uuid.UUID, email: str) -> str:
     return f"instverify:{user_id}:{email.lower()}"
+
+
+def _institution_attempts_key(user_id: uuid.UUID, email: str) -> str:
+    return f"instverify:attempts:{user_id}:{email.lower()}"
 
 
 def _hash_code(code: str) -> str:
@@ -361,18 +366,32 @@ async def request_institution_email(
     await redis.set(
         _institution_code_key(user_id, email), _hash_code(code), ex=settings.otp_ttl_seconds
     )
+    await redis.delete(_institution_attempts_key(user_id, email))
 
-    if settings.otp_dev_log_only:
+    if settings.log_dev_codes:
         logger.info("DEV institution code for %s: %s", email, code)
 
 
 async def confirm_institution_email(
-    db: AsyncSession, redis: Redis, user_id: uuid.UUID, email: str, code: str
+    db: AsyncSession,
+    redis: Redis,
+    user_id: uuid.UUID,
+    email: str,
+    code: str,
+    settings: Settings | None = None,
 ) -> Identity:
-    stored_hash = await redis.get(_institution_code_key(user_id, email))
-    if stored_hash is None or stored_hash != _hash_code(code):
+    settings = settings or get_settings()
+    ok = await check_code_with_attempt_limit(
+        redis,
+        _institution_code_key(user_id, email),
+        _institution_attempts_key(user_id, email),
+        code,
+        _hash_code,
+        settings.otp_max_verify_attempts,
+        settings.otp_ttl_seconds,
+    )
+    if not ok:
         raise InvalidCodeError
-    await redis.delete(_institution_code_key(user_id, email))
 
     identity = await get_or_create_identity(db, user_id)
     identity.institution_verified = True

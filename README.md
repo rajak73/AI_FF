@@ -61,14 +61,41 @@ commands documented in `app/tasks/matching_tasks.py` and
 `app/tasks/alert_tasks.py`.
 
 In development, OTPs are logged to the API console rather than sent via SMS
-(`OTP_DEV_LOG_ONLY=true` in `.env`) — no SMS provider is wired up yet.
+(`OTP_DEV_LOG_ONLY=true` in `.env`) — no SMS provider is wired up yet. Codes
+are only logged when `ENV=development`; in any other environment they are
+never written to logs.
+
+## Production configuration
+
+- `ENV=production` makes the API refuse to start unless `JWT_SECRET` is a
+  random value of at least 32 characters (the default placeholder is rejected).
+  It also logs a warning while `OTP_DEV_LOG_ONLY`, `FACE_PROVIDER=dev` or
+  `ALERTS_DEV_LOG_ONLY` are still on, since those are dev stand-ins.
+- `CORS_ORIGINS`: comma-separated list of the web app's origins.
+- `TRUSTED_PROXY_HOPS`: number of reverse proxies in front of the API. The
+  client IP for OTP rate limits and session checks is taken from
+  `X-Forwarded-For` only for that many hops (default 0 = socket address).
+- Login hardening: each OTP (and institution email code) allows
+  `OTP_MAX_VERIFY_ATTEMPTS` wrong guesses (default 5) before it is burned;
+  refresh-token rotation locks the token row, so a token can be exchanged once.
+- The API image installs runtime dependencies only and runs as a non-root
+  user. The Compose file is for local development (bind-mounted source,
+  `--reload`) and runs those containers as root so the mounted folder is
+  writable.
 
 ## Tests
 
 ```bash
 cd apps/api
+ruff check .
+mypy app
 pytest
 ```
+
+Most tests need the Compose Postgres (with the `pgvector` extension) on
+port 5433 and use an in-memory fake Redis. CI (`.github/workflows/ci.yml`)
+runs ruff, mypy, migrations and pytest for the API, and lint, typecheck and
+build for the web app.
 
 ## Auth flow implemented
 - `POST /api/v1/auth/otp/request` — request an OTP for a phone number (rate-limited)

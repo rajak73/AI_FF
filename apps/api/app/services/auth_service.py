@@ -269,8 +269,14 @@ async def refresh_tokens(
     revoked and a new one issued, so a stolen-and-reused token is detectable.
     """
     token_hash = hash_token(refresh_token)
+    # Row lock: a second refresh with the same token waits here until the first
+    # transaction commits, then sees `revoked=True` and is rejected — without
+    # the lock both requests read revoked=False and both got a new token pair.
     token_result = await db.execute(
-        select(RefreshToken).where(RefreshToken.token_hash == token_hash)
+        select(RefreshToken)
+        .where(RefreshToken.token_hash == token_hash)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     stored = token_result.scalar_one_or_none()
 
