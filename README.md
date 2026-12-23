@@ -6,6 +6,8 @@
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-pgvector-4169E1?logo=postgresql&logoColor=white)
 ![Redis](https://img.shields.io/badge/Redis-cache-DC382D?logo=redis&logoColor=white)
 ![Next.js](https://img.shields.io/badge/Next.js-frontend-000000?logo=nextdotjs&logoColor=white)
+[![CodeQL](https://github.com/rajak73/AI_FF/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/rajak73/AI_FF/actions/workflows/codeql.yml)
+[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/rajak73/AI_FF/badge)](https://securityscorecards.dev/viewer/?uri=github.com/rajak73/AI_FF)
 
 Job & internship discovery + skill-fit platform. See the BRD for full product context.
 
