@@ -1,5 +1,12 @@
 # SkillMatch
 
+[![CI](https://github.com/rajak73/AI_FF/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/rajak73/AI_FF/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+![FastAPI](https://img.shields.io/badge/FastAPI-Python-009688?logo=fastapi&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-pgvector-4169E1?logo=postgresql&logoColor=white)
+![Redis](https://img.shields.io/badge/Redis-cache-DC382D?logo=redis&logoColor=white)
+![Next.js](https://img.shields.io/badge/Next.js-frontend-000000?logo=nextdotjs&logoColor=white)
+
 Job & internship discovery + skill-fit platform. See the BRD for full product context.
 
 This repo currently implements:
