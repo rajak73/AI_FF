@@ -9,6 +9,8 @@
 [![CodeQL](https://github.com/rajak73/AI_FF/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/rajak73/AI_FF/actions/workflows/codeql.yml)
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/rajak73/AI_FF/badge)](https://securityscorecards.dev/viewer/?uri=github.com/rajak73/AI_FF)
 
+📐 **Architecture:** see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for diagrams, the data model and key design decisions.
+
 Job & internship discovery + skill-fit platform. See the BRD for full product context.
 
 This repo currently implements:
