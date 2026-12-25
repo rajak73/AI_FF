@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -77,6 +77,37 @@ async def test_feed_returns_matches_sorted_by_bucket_then_score(authed_client, d
     assert body["total"] == 2
     assert body["items"][0]["job"]["title"] == "Strong Fit Role"
     assert body["items"][0]["match"]["bucket"] == "strong"
+
+
+async def test_feed_orders_and_pages_in_the_database(authed_client, db_session):
+    user = authed_client.test_user
+    now = datetime.now(UTC)
+    # (title, bucket, score, computed minutes ago) in the order the feed must return them.
+    expected = [
+        ("Strong 90", MatchBucket.strong, 90.0, 5),
+        ("Strong 70 newer", MatchBucket.strong, 70.0, 1),
+        ("Strong 70 older", MatchBucket.strong, 70.0, 9),
+        ("Good 99", MatchBucket.good, 99.0, 1),
+        ("Stretch 50", MatchBucket.stretch, 50.0, 1),
+    ]
+    for title, bucket, score, minutes_ago in reversed(expected):
+        job = await _seed_job(db_session, title)
+        db_session.add(
+            Match(
+                user_id=user.id, job_id=job.id, score=score, bucket=bucket,
+                breakdown_json={}, computed_at=now - timedelta(minutes=minutes_ago),
+            )
+        )
+    await db_session.commit()
+
+    titles = []
+    for offset in (0, 2, 4):
+        resp = await authed_client.get("/api/v1/feed", params={"limit": 2, "offset": offset})
+        assert resp.status_code == 200
+        assert resp.json()["total"] == 5
+        titles += [item["job"]["title"] for item in resp.json()["items"]]
+
+    assert titles == [title for title, *_ in expected]
 
 
 async def test_feed_filters_by_bucket(authed_client, db_session):

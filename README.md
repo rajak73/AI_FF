@@ -21,8 +21,14 @@ This repo currently implements:
   entry, and a live job-ingestion pipeline against the real Greenhouse public
   job-board API (17 real companies seeded, ~3,000 real live jobs ingested and
   verified idempotent on repeat fetch).
+- **Phase P2 — Matching**: a deterministic fit score per user and job
+  (strong/good/stretch/weak, with a "why this score" breakdown), the ranked
+  feed, saved jobs and a three-step onboarding for new accounts.
+- **Phase P3 — Trust & alerts**: liveness + face-embedding dedupe, college
+  email verification, session/device limits, job alerts and an admin abuse
+  queue.
 
-Matching engine, payments, and full admin UI are later phases (P2+).
+Payments and the wider admin UI are not built yet.
 
 ## Stack
 - API: FastAPI (Python 3.11), SQLAlchemy 2.0 (async), Alembic, PostgreSQL + pgvector, Redis

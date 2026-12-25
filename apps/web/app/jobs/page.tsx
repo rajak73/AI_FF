@@ -46,21 +46,25 @@ export default function JobsPage() {
     setIsAuthed(typeof window !== "undefined" && !!localStorage.getItem("access_token"));
   }, []);
 
-  async function search() {
+  // `more` appends the next page instead of starting the list again.
+  async function search(more = false) {
     setLoading(true);
     setError(null);
     try {
       if (isAuthed) {
-        const result = await getFeed({ bucket: bucket || undefined });
-        setFeedItems(result.items);
+        const offset = more ? feedItems.length : 0;
+        const result = await getFeed({ bucket: bucket || undefined, offset });
+        setFeedItems(more ? [...feedItems, ...result.items] : result.items);
         setTotal(result.total);
       } else {
+        const offset = more ? jobs.length : 0;
         const result = await listJobs({
           keyword: keyword || undefined,
           location: location || undefined,
           job_type: jobType || undefined,
+          offset,
         });
-        setJobs(result.items);
+        setJobs(more ? [...jobs, ...result.items] : result.items);
         setTotal(result.total);
       }
     } catch (err) {
@@ -89,6 +93,8 @@ export default function JobsPage() {
       // Non-critical — leave state as-is if the request fails.
     }
   }
+
+  const shown = isAuthed ? feedItems.length : jobs.length;
 
   return (
     <main className="mx-auto max-w-3xl px-6 py-10 flex flex-col gap-6">
@@ -236,8 +242,18 @@ export default function JobsPage() {
                 </div>
               </div>
             ))}
-        {!loading && (isAuthed ? feedItems.length === 0 : jobs.length === 0) && (
+        {!loading && shown === 0 && (
           <p className="text-sm text-gray-500">No jobs match your filters yet.</p>
+        )}
+        {shown > 0 && shown < total && (
+          <button
+            type="button"
+            onClick={() => search(true)}
+            disabled={loading}
+            className="self-center rounded-md border border-gray-300 px-5 py-2 text-sm disabled:opacity-50"
+          >
+            {loading ? "Loading..." : `Show more (${shown} of ${total})`}
+          </button>
         )}
       </div>
     </main>

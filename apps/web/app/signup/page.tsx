@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { requestOtp, verifyOtp } from "@/lib/api-client";
+import { requestOtp, signIn, verifyOtp } from "@/lib/api-client";
 
 export default function SignupPage() {
   const router = useRouter();
@@ -31,10 +31,7 @@ export default function SignupPage() {
     setError(null);
     setLoading(true);
     try {
-      const tokens = await verifyOtp(phone, otp);
-      localStorage.setItem("access_token", tokens.access_token);
-      localStorage.setItem("refresh_token", tokens.refresh_token);
-      router.push("/");
+      router.push(await signIn(await verifyOtp(phone, otp)));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Invalid OTP.");
     } finally {

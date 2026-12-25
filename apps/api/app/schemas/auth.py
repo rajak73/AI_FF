@@ -35,3 +35,4 @@ class UserOut(BaseModel):
     email: str | None
     phone_verified: bool
     email_verified: bool
+    is_admin: bool

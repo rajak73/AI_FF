@@ -26,9 +26,6 @@ export default function Home() {
         <Link href="/verify" className="underline text-gray-600">
           Verify identity
         </Link>
-        <Link href="/admin/abuse" className="underline text-gray-600">
-          Admin
-        </Link>
       </div>
     </main>
   );

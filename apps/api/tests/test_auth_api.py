@@ -45,6 +45,7 @@ async def test_full_signup_and_login_flow(client, redis_client, settings):
     )
     assert resp.status_code == 200
     assert resp.json()["phone_number"] == PHONE
+    assert resp.json()["is_admin"] is False
 
     resp = await client.post("/api/v1/auth/refresh", json={"refresh_token": tokens["refresh_token"]})
     assert resp.status_code == 200
