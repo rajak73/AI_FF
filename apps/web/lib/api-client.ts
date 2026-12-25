@@ -36,16 +36,59 @@ async function throwApiError(res: Response): Promise<never> {
   throw new ApiError(res.status, detail);
 }
 
+async function parse<T>(res: Response): Promise<T> {
+  if (!res.ok) await throwApiError(res);
+  return res.status === 204 ? (undefined as T) : res.json();
+}
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const res = await fetch(`${API_BASE_URL}${path}`, {
     ...options,
     headers: { "Content-Type": "application/json", ...deviceHeaders(), ...options.headers },
   });
+  return parse<T>(res);
+}
 
-  if (!res.ok) await throwApiError(res);
+// --- Session ---
 
-  if (res.status === 204) return undefined as T;
-  return res.json() as Promise<T>;
+export function storeTokens(tokens: TokenPair) {
+  localStorage.setItem("access_token", tokens.access_token);
+  localStorage.setItem("refresh_token", tokens.refresh_token);
+}
+
+export function clearTokens() {
+  localStorage.removeItem("access_token");
+  localStorage.removeItem("refresh_token");
+}
+
+export function isSignedIn(): boolean {
+  return typeof window !== "undefined" && !!localStorage.getItem("access_token");
+}
+
+// The API accepts each refresh token once, so requests that hit a 401 together
+// wait on the same refresh instead of racing to spend it.
+let refreshing: Promise<boolean> | null = null;
+
+function refreshSession(): Promise<boolean> {
+  refreshing ??= (async () => {
+    const refresh_token = localStorage.getItem("refresh_token");
+    if (!refresh_token) return false;
+    try {
+      storeTokens(
+        await request<TokenPair>("/auth/refresh", {
+          method: "POST",
+          body: JSON.stringify({ refresh_token }),
+        })
+      );
+      return true;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) return false;
+      throw err;
+    }
+  })().finally(() => {
+    refreshing = null;
+  });
+  return refreshing;
 }
 
 function authHeaders(): Record<string, string> {
@@ -53,8 +96,32 @@ function authHeaders(): Record<string, string> {
   return { ...deviceHeaders(), ...(token ? { Authorization: `Bearer ${token}` } : {}) };
 }
 
+// Sends with the current access token; on a 401, refreshes once and retries.
+// When the session can't be renewed, the user is sent to log in again.
+async function authedFetch(path: string, options: RequestInit = {}): Promise<Response> {
+  const send = () =>
+    fetch(`${API_BASE_URL}${path}`, {
+      ...options,
+      headers: { ...authHeaders(), ...options.headers },
+    });
+
+  let res = await send();
+  if (res.status === 401 && (await refreshSession())) res = await send();
+  if (res.status === 401) {
+    clearTokens();
+    // A full page load on purpose: nothing from the expired session should survive.
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+    window.location.assign(`/login?next=${encodeURIComponent(window.location.pathname)}`);
+  }
+  return res;
+}
+
 async function authedRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
-  return request<T>(path, { ...options, headers: { ...authHeaders(), ...options.headers } });
+  const res = await authedFetch(path, {
+    ...options,
+    headers: { "Content-Type": "application/json", ...options.headers },
+  });
+  return parse<T>(res);
 }
 
 export interface TokenPair {
@@ -82,6 +149,41 @@ export function googleAuth(idToken: string): Promise<TokenPair> {
     method: "POST",
     body: JSON.stringify({ id_token: idToken }),
   });
+}
+
+export interface Me {
+  id: string;
+  phone_number: string | null;
+  email: string | null;
+  is_admin: boolean;
+}
+
+export function getMe(): Promise<Me> {
+  return authedRequest<Me>("/auth/me");
+}
+
+// Revokes the refresh token on the server, then forgets both tokens. Signing
+// out locally still happens when the API can't be reached.
+export async function logout(): Promise<void> {
+  const refresh_token = localStorage.getItem("refresh_token");
+  if (refresh_token) {
+    await request<void>("/auth/logout", {
+      method: "POST",
+      body: JSON.stringify({ refresh_token }),
+    }).catch(() => {});
+  }
+  clearTokens();
+}
+
+// Where to go after signing in: onboarding while the profile is empty,
+// otherwise back to the page that asked for a login, or the feed.
+export async function signIn(tokens: TokenPair): Promise<string> {
+  storeTokens(tokens);
+  const profile = await getProfile().catch(() => null);
+  if (profile?.profile_strength === 0) return "/onboarding";
+  // Only same-site paths: "//host" and "/\host" would leave the site.
+  const next = new URLSearchParams(window.location.search).get("next") ?? "";
+  return /^\/(?![/\\]|login|signup)/.test(next) ? next : "/jobs";
 }
 
 // --- Profile ---
@@ -142,13 +244,9 @@ export async function uploadResume(file: File): Promise<ResumeDraft> {
   const formData = new FormData();
   formData.append("file", file);
 
-  const res = await fetch(`${API_BASE_URL}/profile/resume`, {
-    method: "POST",
-    headers: { ...authHeaders() },
-    body: formData,
-  });
-  if (!res.ok) await throwApiError(res);
-  return res.json();
+  return parse<ResumeDraft>(
+    await authedFetch("/profile/resume", { method: "POST", body: formData })
+  );
 }
 
 export function getProfile(): Promise<ProfileOut> {
@@ -218,12 +316,14 @@ export function listJobs(params: {
   location?: string;
   job_type?: string;
   fit_bucket?: string;
+  offset?: number;
 }): Promise<JobList> {
   const query = new URLSearchParams();
   if (params.keyword) query.set("keyword", params.keyword);
   if (params.location) query.set("location", params.location);
   if (params.job_type) query.set("job_type", params.job_type);
   if (params.fit_bucket) query.set("fit_bucket", params.fit_bucket);
+  if (params.offset) query.set("offset", String(params.offset));
   const qs = query.toString();
   return authedRequest<JobList>(`/jobs${qs ? `?${qs}` : ""}`);
 }
@@ -274,9 +374,10 @@ export interface Feed {
   total: number;
 }
 
-export function getFeed(params: { bucket?: MatchBucket } = {}): Promise<Feed> {
+export function getFeed(params: { bucket?: MatchBucket; offset?: number } = {}): Promise<Feed> {
   const query = new URLSearchParams();
   if (params.bucket) query.set("bucket", params.bucket);
+  if (params.offset) query.set("offset", String(params.offset));
   const qs = query.toString();
   return authedRequest<Feed>(`/feed${qs ? `?${qs}` : ""}`);
 }
@@ -346,13 +447,9 @@ export async function completeLiveness(
     formData.append("frames", frame, `frame-${i}.jpg`);
   });
 
-  const res = await fetch(`${API_BASE_URL}/verification/liveness/complete`, {
-    method: "POST",
-    headers: { ...authHeaders() },
-    body: formData,
-  });
-  if (!res.ok) await throwApiError(res);
-  return res.json();
+  return parse<LivenessResult>(
+    await authedFetch("/verification/liveness/complete", { method: "POST", body: formData })
+  );
 }
 
 export function requestInstitutionVerification(email: string): Promise<void> {
@@ -387,8 +484,7 @@ export async function confirmReverify(otp: string): Promise<TokenPair> {
     method: "POST",
     body: JSON.stringify({ otp }),
   });
-  localStorage.setItem("access_token", tokens.access_token);
-  localStorage.setItem("refresh_token", tokens.refresh_token);
+  storeTokens(tokens);
   return tokens;
 }
 

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { ApiError, requestOtp, verifyOtp } from "@/lib/api-client";
+import { ApiError, requestOtp, signIn, verifyOtp } from "@/lib/api-client";
 
 // OTP is the primary login mechanism (US-1.1) — the same phone+OTP flow used
 // for signup also logs an existing user in, since verify_otp on the backend
@@ -36,10 +36,7 @@ export default function LoginPage() {
     setLoading(true);
     setLimitReason(null);
     try {
-      const tokens = await verifyOtp(phone, otp);
-      localStorage.setItem("access_token", tokens.access_token);
-      localStorage.setItem("refresh_token", tokens.refresh_token);
-      router.push("/");
+      router.push(await signIn(await verifyOtp(phone, otp)));
     } catch (err) {
       if (
         err instanceof ApiError &&

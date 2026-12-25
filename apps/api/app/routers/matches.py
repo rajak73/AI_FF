@@ -2,7 +2,7 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_current_user, get_db
@@ -39,22 +39,27 @@ async def get_feed(
     if bucket is not None:
         conditions.append(Match.bucket == bucket)
 
-    count_result = await db.execute(
-        select(Match).join(Job, Job.id == Match.job_id).where(*conditions)
+    total = await db.scalar(
+        select(func.count()).select_from(Match).join(Job, Job.id == Match.job_id).where(*conditions)
     )
-    all_matches = list(count_result.scalars().all())
-    total = len(all_matches)
 
     # Blend of fit + recency: bucket rank first (strong before good before
-    # stretch before weak), then score, then how recently the job appeared.
-    all_matches.sort(
-        key=lambda m: (BUCKET_RANK[m.bucket], -m.score, -m.computed_at.timestamp())
+    # stretch before weak), then score, then how recently the match was computed.
+    rows = await db.execute(
+        select(Match, Job)
+        .join(Job, Job.id == Match.job_id)
+        .where(*conditions)
+        .order_by(
+            case(BUCKET_RANK, value=Match.bucket),
+            Match.score.desc(),
+            Match.computed_at.desc(),
+            Match.id,
+        )
+        .limit(limit)
+        .offset(offset)
     )
-    page = all_matches[offset : offset + limit]
-
-    job_ids = [m.job_id for m in page]
-    jobs_result = await db.execute(select(Job).where(Job.id.in_(job_ids)))
-    jobs_by_id = {j.id: j for j in jobs_result.scalars().all()}
+    page = rows.all()
+    job_ids = [job.id for _, job in page]
 
     saved_result = await db.execute(
         select(SavedJob.job_id).where(SavedJob.user_id == user.id, SavedJob.job_id.in_(job_ids))
@@ -63,25 +68,20 @@ async def get_feed(
 
     previous_visit = user.last_active_at
 
-    items = []
-    for match in page:
-        job = jobs_by_id.get(match.job_id)
-        if job is None:
-            continue
-        is_new = bool(previous_visit and job.first_seen_at > previous_visit)
-        items.append(
-            FeedItemOut(
-                job=JobOut.model_validate(job),
-                match=MatchOut.model_validate(match),
-                is_new=is_new,
-                is_saved=match.job_id in saved_job_ids,
-            )
+    items = [
+        FeedItemOut(
+            job=JobOut.model_validate(job),
+            match=MatchOut.model_validate(match),
+            is_new=bool(previous_visit and job.first_seen_at > previous_visit),
+            is_saved=job.id in saved_job_ids,
         )
+        for match, job in page
+    ]
 
     user.last_active_at = datetime.now(UTC)
     await db.commit()
 
-    return FeedOut(items=items, total=total)
+    return FeedOut(items=items, total=total or 0)
 
 
 @router.get("/jobs/{job_id}/match", response_model=MatchOut)
