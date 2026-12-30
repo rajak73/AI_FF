@@ -564,7 +564,12 @@ export default function ProfilePage() {
       </section>
 
       <section className="flex flex-col gap-3">
-        <h2 className="text-lg font-medium">Job alerts</h2>
+        <div className="flex items-baseline justify-between">
+          <h2 className="text-lg font-medium">Job alerts</h2>
+          <Link href="/alerts" className="text-sm text-gray-600 underline">
+            See your alerts
+          </Link>
+        </div>
         <fieldset className="flex flex-col gap-2">
           <legend className="text-sm text-gray-600">How often should we alert you?</legend>
           {ALERT_FREQUENCIES.map((opt) => (
