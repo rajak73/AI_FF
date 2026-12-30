@@ -3,7 +3,7 @@ from __future__ import annotations
 import enum
 import uuid
 
-from sqlalchemy import Enum, String
+from sqlalchemy import Enum, String, false
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -26,6 +26,7 @@ class Skill(Base, TimestampMixin):
     id: Mapped[uuid.UUID] = uuid_pk()
     canonical_name: Mapped[str] = mapped_column(String(255), unique=True, index=True)
     aliases: Mapped[list] = mapped_column(JSONB, default=list)
+    match_case: Mapped[bool] = mapped_column(default=False, server_default=false())
     domain: Mapped[str | None] = mapped_column(String(100))
     status: Mapped[SkillStatus] = mapped_column(
         Enum(SkillStatus, name="skill_status"), default=SkillStatus.canonical

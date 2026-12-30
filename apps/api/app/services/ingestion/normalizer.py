@@ -17,7 +17,7 @@ BLOCK_TAG_RE = re.compile(
     r"</?(p|div|li|ul|ol|br|h[1-6])\b[^>]*>", re.IGNORECASE
 )
 TAG_RE = re.compile(r"<[^>]+>")
-WHITESPACE_RE = re.compile(r"[ \t]+")
+WHITESPACE_RE = re.compile(r"\s+")
 BULLET_LINE_RE = re.compile(r"^\s*[-•▪*]\s+")
 EXPERIENCE_RANGE_RE = re.compile(r"(\d+)\s*[-–to]{1,4}\s*(\d+)\s*\+?\s*years?", re.IGNORECASE)
 EXPERIENCE_PLUS_RE = re.compile(r"(\d+)\s*\+\s*years?", re.IGNORECASE)
@@ -40,15 +40,24 @@ def _keyword_present(keywords: list[str], haystack: str) -> bool:
 def strip_html(raw_html: str) -> str:
     # Some Greenhouse boards store the content field HTML-entity-encoded
     # (literal "&lt;p&gt;" instead of "<p>") — confirmed live on at least
-    # one board during P1 verification. Unescape first so tag-stripping
-    # actually finds tags to strip either way.
-    decoded = html_lib.unescape(raw_html)
+    # one board during P1 verification. Unescape before tag stripping only
+    # when the outer markup itself is entity-encoded; always unescaping
+    # twice would corrupt raw HTML query strings like "&amp;region=" or
+    # "&amp;copy=" via legacy semicolon-less HTML5 entities.
+    is_entity_encoded = "<" not in raw_html and "&lt;" in raw_html.lower()
+    decoded = html_lib.unescape(raw_html) if is_entity_encoded else raw_html
 
     # Block-level tags (p/li/br/...) become line breaks; inline tags
     # (b/strong/span/...) are stripped in place so bolded text mid-sentence
     # doesn't fragment into its own line.
     text = BLOCK_TAG_RE.sub("\n", decoded)
     text = TAG_RE.sub("", text)
+    # Unescape entities after tag stripping so inner double-encoded text
+    # (e.g. "&amp;nbsp;", "&amp;mdash;") is decoded while literal
+    # angle-bracket text (e.g. "&lt;T&gt;") stays intact. WHITESPACE_RE
+    # (\s+) runs per line to turn U+00A0 and other Unicode spaces into
+    # plain ASCII spaces without collapsing newlines.
+    text = html_lib.unescape(text)
     lines = [WHITESPACE_RE.sub(" ", line).strip() for line in text.splitlines()]
     return "\n".join(line for line in lines if line)
 
@@ -114,8 +123,15 @@ async def extract_skill_mentions(db: AsyncSession, description_text: str, limit:
     normalised_text = f" {normalise_text(description_text)} "
     matches = []
     for skill in all_skills:
-        candidates = [skill.canonical_name, *skill.aliases]
-        if any(f" {normalise_text(c)} " in normalised_text for c in candidates if c):
+        # Normalisation loses the punctuation that distinguishes R&D and Go-to-market.
+        if skill.match_case:
+            pattern = rf"(?<![\w&-]){re.escape(skill.canonical_name)}(?![\w&-])"
+            exact_match = re.search(pattern, description_text) is not None
+            candidates = skill.aliases
+        else:
+            exact_match = False
+            candidates = [skill.canonical_name, *skill.aliases]
+        if exact_match or any(f" {normalise_text(c)} " in normalised_text for c in candidates if c):
             matches.append(skill)
         if len(matches) >= limit:
             break

@@ -25,6 +25,7 @@ async def seed_skills(db: AsyncSession) -> int:
             Skill(
                 canonical_name=entry["canonical_name"],
                 aliases=entry["aliases"],
+                match_case=entry.get("match_case", False),
                 domain=entry["domain"],
                 status=SkillStatus.canonical,
             )

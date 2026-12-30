@@ -61,6 +61,12 @@ class ProfileIn(BaseModel):
     total_experience_years: int | None = None
 
 
+class ProfileSkillOut(BaseModel):
+    name: str
+    proficiency: str
+    evidence_type: str
+
+
 class ProfileOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -72,6 +78,7 @@ class ProfileOut(BaseModel):
     projects: list
     certifications: list
     languages: list
+    skills: list[ProfileSkillOut] = Field(default_factory=list)
     resume_ref: str | None
     profile_strength: int
     total_experience_years: int | None
