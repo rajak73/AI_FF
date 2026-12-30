@@ -59,7 +59,9 @@ npm run dev
 Or run everything through Compose (API, worker, scheduler, web, postgres, redis):
 
 ```bash
-docker compose up --build
+docker compose up -d --build
+docker compose exec api alembic upgrade head
+docker compose exec api python -m app.db.seed
 ```
 
 - API: http://localhost:8000 (docs at `/docs`)
@@ -102,6 +104,15 @@ never written to logs.
 
 ## Tests
 
+One-time setup, from the repo root with the Compose Postgres running — the tests default to a `skillmatch_test` database that Compose does not create, and they build the schema with `create_all`, which needs the `vector` extension:
+
+```bash
+docker compose exec postgres createdb -U skillmatch skillmatch_test
+docker compose exec postgres psql -U skillmatch -d skillmatch_test -c "CREATE EXTENSION IF NOT EXISTS vector"
+```
+
+> **Warning:** the tests drop every table in the database `TEST_DATABASE_URL` points at, so it must never point at the dev database.
+
 ```bash
 cd apps/api
 ruff check .
@@ -109,8 +120,7 @@ mypy app
 pytest
 ```
 
-Most tests need the Compose Postgres (with the `pgvector` extension) on
-port 5433 and use an in-memory fake Redis. CI (`.github/workflows/ci.yml`)
+Most tests need the Compose Postgres (with the `pgvector` extension) on port 5433. The tests use fakeredis for the async Redis client, but `PUT /api/v1/profile` and `PUT /api/v1/profile/preferences` enqueue through RQ on a real connection, so the Compose Redis must be up too — otherwise `tests/test_profile_api.py` fails with a Redis `ConnectionError`. CI (`.github/workflows/ci.yml`)
 runs ruff, mypy, migrations and pytest for the API, and lint, typecheck and
 build for the web app.
 
