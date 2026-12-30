@@ -18,6 +18,8 @@ class GoogleTokenError(Exception):
 
 
 def verify_google_id_token(token: str, settings: Settings) -> GoogleIdentity:
+    if not settings.google_client_id:
+        raise GoogleTokenError("Google sign-in is not set up on this server.")
     try:
         payload = google_id_token.verify_oauth2_token(
             token, google_requests.Request(), settings.google_client_id
