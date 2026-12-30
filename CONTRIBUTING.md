@@ -8,7 +8,7 @@ Follow the setup steps in the [README](README.md) to run the project locally. Co
 
 ## Before you open a pull request
 
-Run the same checks that CI runs, and make sure they pass:
+Run the same checks that CI runs, and make sure they pass. For the API tests, follow the one-time test database setup in the [README Tests section](README.md#tests) first:
 
 ```bash
 # API
