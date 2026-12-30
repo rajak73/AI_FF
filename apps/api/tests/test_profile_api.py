@@ -117,3 +117,27 @@ async def test_profile_requires_auth(db_session, redis_client, settings):
         assert resp.status_code == 401
 
     app.dependency_overrides.clear()
+
+
+async def test_profile_edit_preserves_saved_skills(authed_client):
+    url = "/api/v1/profile"
+    skills = [
+        {"name": "Python", "proficiency": "intermediate", "evidence_type": "project"},
+        {"name": "SQL", "proficiency": "beginner", "evidence_type": "none"},
+    ]
+    assert (await authed_client.get(url)).json()["skills"] == []
+
+    saved = await authed_client.put(url, json={"skills": list(reversed(skills))})
+    assert saved.status_code == 200
+    assert saved.json()["skills"] == skills
+
+    profile = (await authed_client.get(url)).json()
+    assert profile["skills"] == skills
+    profile["projects"] = ["Inventory dashboard"]
+    edited = await authed_client.put(url, json=profile)
+    assert edited.status_code == 200
+    assert edited.json()["skills"] == skills
+
+    reloaded = (await authed_client.get(url)).json()
+    assert reloaded["projects"] == profile["projects"]
+    assert reloaded["skills"] == skills

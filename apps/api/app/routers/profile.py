@@ -6,6 +6,8 @@ from app.core.deps import get_current_user, get_db
 from app.core.queue import enqueue_compute_matches_for_user
 from app.core.storage import save_resume_file
 from app.models.preference import Preference
+from app.models.profile import Profile
+from app.models.skill import Skill
 from app.models.user import User
 from app.models.user_skill import UserSkill
 from app.schemas.profile import (
@@ -13,6 +15,7 @@ from app.schemas.profile import (
     PreferenceOut,
     ProfileIn,
     ProfileOut,
+    ProfileSkillOut,
     ProfileStrengthOut,
     ResumeDraftOut,
     ResumeFieldOut,
@@ -65,13 +68,28 @@ async def upload_resume(
     )
 
 
+async def _profile_response(db: AsyncSession, profile: Profile) -> ProfileOut:
+    rows = await db.execute(
+        select(Skill.canonical_name, UserSkill.proficiency, UserSkill.evidence_type)
+        .join(UserSkill, UserSkill.skill_id == Skill.id)
+        .where(UserSkill.user_id == profile.user_id)
+        .order_by(Skill.canonical_name)
+    )
+    response = ProfileOut.model_validate(profile)
+    response.skills = [
+        ProfileSkillOut(name=name, proficiency=proficiency, evidence_type=evidence)
+        for name, proficiency, evidence in rows
+    ]
+    return response
+
+
 @router.get("", response_model=ProfileOut)
 async def get_profile(
     user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
 ) -> ProfileOut:
     profile = await profile_service.get_or_create_profile(db, user.id)
     await db.commit()
-    return ProfileOut.model_validate(profile)
+    return await _profile_response(db, profile)
 
 
 @router.put("", response_model=ProfileOut)
@@ -86,7 +104,7 @@ async def put_profile(
     """
     profile = await profile_service.save_confirmed_profile(db, user.id, payload)
     enqueue_compute_matches_for_user(str(user.id))
-    return ProfileOut.model_validate(profile)
+    return await _profile_response(db, profile)
 
 
 @router.get("/strength", response_model=ProfileStrengthOut)
