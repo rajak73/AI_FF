@@ -23,6 +23,9 @@ export default function Home() {
         <Link href="/saved" className="underline text-gray-600">
           Saved jobs
         </Link>
+        <Link href="/alerts" className="underline text-gray-600">
+          Alerts
+        </Link>
         <Link href="/verify" className="underline text-gray-600">
           Verify identity
         </Link>

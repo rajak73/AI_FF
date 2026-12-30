@@ -25,8 +25,8 @@ This repo currently implements:
   (strong/good/stretch/weak, with a "why this score" breakdown), the ranked
   feed, saved jobs and a three-step onboarding for new accounts.
 - **Phase P3 — Trust & alerts**: liveness + face-embedding dedupe, college
-  email verification, session/device limits, job alerts and an admin abuse
-  queue.
+  email verification, session/device limits, job alerts (with a history of
+  sent alerts at `/alerts`) and an admin abuse queue.
 
 Payments and the wider admin UI are not built yet.
 
