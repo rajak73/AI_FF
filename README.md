@@ -67,6 +67,14 @@ docker compose exec api python -m app.db.seed
 - API: http://localhost:8000 (docs at `/docs`)
 - Web: http://localhost:3000
 
+Google sign-in is optional. The login and signup pages show a Google button once
+`NEXT_PUBLIC_GOOGLE_CLIENT_ID` in `apps/web/.env` holds a real OAuth web client ID. Put the
+same ID in `GOOGLE_CLIENT_ID` in `apps/api/.env`, add the web origin
+(`http://localhost:3000` locally) to the client's Authorized JavaScript origins in Google
+Cloud Console, and restart the web app (Next.js reads `NEXT_PUBLIC_` values when it starts
+or builds). Without them the button stays hidden and the API answers Google sign-in with
+"Google sign-in is not set up on this server."
+
 The `worker` service processes on-demand jobs (e.g. recompute a single
 user's matches right after a profile edit). The `scheduler` service
 (`docker compose up -d scheduler`, `app/scheduler.py`) is what actually

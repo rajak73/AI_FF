@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { ApiError, requestOtp, signIn, verifyOtp } from "@/lib/api-client";
+import { ApiError, googleAuth, requestOtp, signIn, verifyOtp, type TokenPair } from "@/lib/api-client";
+import { GoogleSignIn } from "@/components/GoogleSignIn";
 
 // OTP is the primary login mechanism (US-1.1) — the same phone+OTP flow used
 // for signup also logs an existing user in, since verify_otp on the backend
@@ -30,13 +31,13 @@ export default function LoginPage() {
     }
   }
 
-  async function handleVerifyOtp(e: React.FormEvent) {
-    e.preventDefault();
+  // OTP and Google both end in a token pair, and both can hit the session/device limits.
+  async function logIn(getTokens: () => Promise<TokenPair>, fallback: string) {
     setError(null);
     setLoading(true);
     setLimitReason(null);
     try {
-      router.push(await signIn(await verifyOtp(phone, otp)));
+      router.push(await signIn(await getTokens()));
     } catch (err) {
       if (
         err instanceof ApiError &&
@@ -47,11 +48,16 @@ export default function LoginPage() {
         // isn't available — explain the limit honestly instead.
         setLimitReason(err.detail === "session_limit_exceeded" ? "session" : "device");
       } else {
-        setError(err instanceof Error ? err.message : "Invalid OTP.");
+        setError(err instanceof Error ? err.message : fallback);
       }
     } finally {
       setLoading(false);
     }
+  }
+
+  async function handleVerifyOtp(e: React.FormEvent) {
+    e.preventDefault();
+    await logIn(() => verifyOtp(phone, otp), "Invalid OTP.");
   }
 
   return (
@@ -80,6 +86,14 @@ export default function LoginPage() {
             {loading ? "Sending..." : "Send OTP"}
           </button>
         </form>
+      )}
+
+      {step === "phone" && (
+        <GoogleSignIn
+          text="continue_with"
+          onCredential={(idToken) => void logIn(() => googleAuth(idToken), "Google sign-in failed.")}
+          onError={setError}
+        />
       )}
 
       {step === "otp" && (

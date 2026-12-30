@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { requestOtp, signIn, verifyOtp } from "@/lib/api-client";
+import { googleAuth, requestOtp, signIn, verifyOtp, type TokenPair } from "@/lib/api-client";
+import { GoogleSignIn } from "@/components/GoogleSignIn";
 
 export default function SignupPage() {
   const router = useRouter();
@@ -26,17 +27,21 @@ export default function SignupPage() {
     }
   }
 
-  async function handleVerifyOtp(e: React.FormEvent) {
-    e.preventDefault();
+  async function finish(getTokens: () => Promise<TokenPair>, fallback: string) {
     setError(null);
     setLoading(true);
     try {
-      router.push(await signIn(await verifyOtp(phone, otp)));
+      router.push(await signIn(await getTokens()));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Invalid OTP.");
+      setError(err instanceof Error ? err.message : fallback);
     } finally {
       setLoading(false);
     }
+  }
+
+  async function handleVerifyOtp(e: React.FormEvent) {
+    e.preventDefault();
+    await finish(() => verifyOtp(phone, otp), "Invalid OTP.");
   }
 
   return (
@@ -65,6 +70,14 @@ export default function SignupPage() {
             {loading ? "Sending..." : "Send OTP"}
           </button>
         </form>
+      )}
+
+      {step === "phone" && (
+        <GoogleSignIn
+          text="signup_with"
+          onCredential={(idToken) => void finish(() => googleAuth(idToken), "Google sign-up failed.")}
+          onError={setError}
+        />
       )}
 
       {step === "otp" && (
