@@ -67,6 +67,14 @@ docker compose exec api python -m app.db.seed
 - API: http://localhost:8000 (docs at `/docs`)
 - Web: http://localhost:3000
 
+Google sign-in is optional. The login and signup pages show a Google button once
+`NEXT_PUBLIC_GOOGLE_CLIENT_ID` in `apps/web/.env` holds a real OAuth web client ID. Put the
+same ID in `GOOGLE_CLIENT_ID` in `apps/api/.env`, add the web origin
+(`http://localhost:3000` locally) to the client's Authorized JavaScript origins in Google
+Cloud Console, and restart the web app (Next.js reads `NEXT_PUBLIC_` values when it starts
+or builds). Without them the button stays hidden and the API answers Google sign-in with
+"Google sign-in is not set up on this server."
+
 The `worker` service processes on-demand jobs (e.g. recompute a single
 user's matches right after a profile edit). The `scheduler` service
 (`docker compose up -d scheduler`, `app/scheduler.py`) is what actually
@@ -83,6 +91,26 @@ In development, OTPs are logged to the API console rather than sent via SMS
 (`OTP_DEV_LOG_ONLY=true` in `.env`) — no SMS provider is wired up yet. Codes
 are only logged when `ENV=development`; in any other environment they are
 never written to logs.
+
+## What is simulated in this build
+
+No outside provider is wired in yet, so these parts work end to end but
+deliver nothing:
+
+- **Phone OTP**: there is no SMS sender. With `OTP_DEV_LOG_ONLY=true` and
+  `ENV=development` the code is written to the API log; anywhere else it is
+  not delivered.
+- **College email codes** (US-2.3): generated and checked, but never emailed.
+  Like phone OTPs, they appear in the log only in development.
+- **Face checks**: `FACE_PROVIDER=dev` is the only provider. `DevFaceProvider`
+  derives the embedding from the image bytes (or a `FACE:<token>` marker), so
+  the duplicate-face block can be tested, but no real face is analysed.
+- **Alerts**: the email, push and WhatsApp channels only log the message while
+  `ALERTS_DEV_LOG_ONLY=true` (and mark it sent); with it off they mark it
+  failed. Notifications are still stored, and `GET /api/v1/alerts/notifications`
+  lists them.
+
+The API logs a warning at start-up in production while any of these is on.
 
 ## Production configuration
 
@@ -139,10 +167,14 @@ build for the web app.
   manual-entry save path); replaces the user's skill set and remaps free-text
   skill names against the taxonomy
 - `GET /api/v1/profile`, `GET /api/v1/profile/strength`, `PUT /api/v1/profile/preferences`
-- `GET /api/v1/jobs` — keyword/location/job-type filtered list (no fit scoring
-  yet — that's the P2 matching engine)
-- `GET /api/v1/admin/*` — source health, job moderation queue, pending-skill
-  promotion; gated by `users.is_admin` (no dedicated admin frontend yet)
+- `GET /api/v1/jobs` — keyword/location/job-type filtered list, newest first;
+  a signed-in caller can also filter by fit bucket (`fit_bucket=strong` etc.)
+- `GET /api/v1/admin/*` — source health, job moderation list, pending-skill
+  promotion, the abuse queue and institution domains; gated by
+  `users.is_admin`. Only the abuse queue and institution domains have a page
+  (`/admin/abuse`). The
+  moderation list shows `quarantined` jobs, but nothing sets that status yet,
+  so it is empty.
 
 Job ingestion pulls live from the real Greenhouse public job-board API
 (`app/services/ingestion/`) — a pluggable `Connector` interface so
